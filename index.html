@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>炎パーティクル シミュレーション（風・熱 Canvas）</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  body { background: #0a0a0a; }
+  canvas { display: block; border-radius: 8px; }
+  input[type=range] { accent-color: #f97316; }
+</style>
+</head>
+<body class="min-h-screen flex flex-col items-center justify-center p-4">
+  <h1 class="text-2xl font-bold text-orange-400 mb-4">炎パーティクル シミュレーション</h1>
+  <canvas id="canvas" width="600" height="400" class="shadow-lg shadow-orange-900/50"></canvas>
+
+  <div class="mt-6 grid grid-cols-1 sm:grid-cols-3 gap-6 w-full max-w-xl">
+    <div class="flex flex-col gap-1">
+      <label for="windSlider" class="text-orange-300 text-sm font-semibold">
+        風向き: <span id="windVal">0</span> px/f
+      </label>
+      <input type="range" id="windSlider" min="-10" max="10" step="0.5" value="0" class="w-full">
+      <div class="flex justify-between text-xs text-gray-500">
+        <span>← 左</span><span>右 →</span>
+      </div>
+    </div>
+    <div class="flex flex-col gap-1">
+      <label for="heatSlider" class="text-orange-300 text-sm font-semibold">
+        熱量: <span id="heatVal">60</span> 粒/秒
+      </label>
+      <input type="range" id="heatSlider" min="10" max="200" step="5" value="60" class="w-full">
+    </div>
+    <div class="flex flex-col gap-1">
+      <label for="turbSlider" class="text-orange-300 text-sm font-semibold">
+        乱流: <span id="turbVal">1.0</span>
+      </label>
+      <input type="range" id="turbSlider" min="0" max="3" step="0.1" value="1.0" class="w-full">
+    </div>
+  </div>
+
+  <div class="mt-3 text-gray-500 text-xs">FPS: <span id="fpsDisplay">--</span></div>
+
+<script>
+function escapeHtml(s){
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+const W = canvas.width;
+const H = canvas.height;
+
+let wind = 0;
+let heat = 60;
+let turb = 1.0;
+
+document.getElementById('windSlider').addEventListener('input', e => {
+  wind = parseFloat(e.target.value);
+  document.getElementById('windVal').textContent = wind.toFixed(1);
+});
+document.getElementById('heatSlider').addEventListener('input', e => {
+  heat = parseInt(e.target.value);
+  document.getElementById('heatVal').textContent = heat;
+});
+document.getElementById('turbSlider').addEventListener('input', e => {
+  turb = parseFloat(e.target.value);
+  document.getElementById('turbVal').textContent = turb.toFixed(1);
+});
+
+class Particle {
+  constructor() {
+    this.reset();
+  }
+  reset() {
+    // spawn at bottom center with spread
+    const spread = 80;
+    this.x = W / 2 + (Math.random() - 0.5) * spread;
+    this.y = H - 20;
+    this.vx = (Math.random() - 0.5) * 1.5;
+    this.vy = -(Math.random() * 3 + 2);
+    this.life = Math.random() * 0.5 + 0.5; // 0.5 ~ 1.0
+    this.maxLife = this.life;
+    this.size = Math.random() * 6 + 3;
+  }
+  update() {
+    this.vx += wind * 0.02 + (Math.random() - 0.5) * turb * 0.3;
+    this.vy += (Math.random() - 0.5) * turb * 0.2 - 0.05; // slight upward drift
+    this.x += this.vx;
+    this.y += this.vy;
+    this.life -= 0.012 + Math.random() * 0.005;
+    this.size *= 0.995;
+  }
+  get alive() { return this.life > 0; }
+  get color() {
+    const t = this.life / this.maxLife; // 1=new, 0=dying
+    // white → yellow → orange → red → dark red
+    let r, g, b, a;
+    if (t > 0.8) {
+      // white to yellow
+      const p = (t - 0.8) / 0.2;
+      r = 255; g = 255; b = Math.round(255 * p);
+      a = 0.9;
+    } else if (t > 0.6) {
+      // yellow to orange
+      const p = (t - 0.6) / 0.2;
+      r = 255; g = Math.round(165 + 90 * p); b = 0;
+      a = 0.85;
+    } else if (t > 0.35) {
+      // orange to red
+      const p = (t - 0.35) / 0.25;
+      r = 255; g = Math.round(165 * p); b = 0;
+      a = 0.75;
+    } else if (t > 0.15) {
+      // red to dark red
+      const p = (t - 0.15) / 0.2;
+      r = Math.round(180 + 75 * p); g = 0; b = 0;
+      a = 0.5;
+    } else {
+      // dark red to transparent (smoke)
+      const p = t / 0.15;
+      r = 80; g = 60; b = 60;
+      a = p * 0.3;
+    }
+    return `rgba(${r},${g},${b},${a})`;
+  }
+}
+
+const particles = [];
+let lastTime = 0;
+let frameCount = 0;
+let fpsTime = 0;
+
+function emitParticles(dt) {
+  const count = Math.round(heat * dt / 1000);
+  for (let i = 0; i < count; i++) {
+    if (particles.length < 2000) {
+      particles.push(new Particle());
+    }
+  }
+}
+
+function drawGlow() {
+  // base glow at bottom
+  const grad = ctx.createRadialGradient(W/2, H-10, 5, W/2, H-10, 120);
+  grad.addColorStop(0, 'rgba(255,160,0,0.15)');
+  grad.addColorStop(1, 'rgba(255,60,0,0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, H);
+}
+
+function loop(ts) {
+  const dt = ts - lastTime;
+  lastTime = ts;
+
+  // afterimage fade
+  ctx.fillStyle = 'rgba(10,10,10,0.25)';
+  ctx.fillRect(0, 0, W, H);
+
+  drawGlow();
+  emitParticles(dt);
+
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.update();
+    if (!p.alive || p.x < -50 || p.x > W + 50 || p.y < -50) {
+      particles.splice(i, 1);
+      continue;
+    }
+    ctx.beginPath();
+    const grad = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.size);
+    grad.addColorStop(0, p.color);
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = grad;
+    ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // FPS counter
+  frameCount++;
+  if (ts - fpsTime > 1000) {
+    document.getElementById('fpsDisplay').textContent = frameCount;
+    frameCount = 0;
+    fpsTime = ts;
+  }
+
+  requestAnimationFrame(loop);
+}
+
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
